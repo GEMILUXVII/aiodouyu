@@ -17,7 +17,7 @@
   <a href="https://www.douyu.com/"><img src="https://img.shields.io/badge/Douyu-Live-FF9800?style=for-the-badge&logo=livejournal&logoColor=white" alt="Douyu"></a>
   <a href="#功能特性"><img src="https://img.shields.io/badge/dependencies-0-00BFA5?style=for-the-badge" alt="Zero Dependencies"></a>
   <a href="https://pypi.org/project/aiodouyu/"><img src="https://img.shields.io/pypi/dm/aiodouyu?style=for-the-badge&label=downloads&color=2196F3" alt="PyPI Downloads"></a>
-  <a href="https://github.com/GEMILUXVII/aiodouyu/commits/master"><img src="https://img.shields.io/badge/updated-2026--08--06-0097A7?style=for-the-badge&logo=calendar&logoColor=white" alt="Last Updated"></a>
+  <a href="https://github.com/GEMILUXVII/aiodouyu/commits/master"><img src="https://img.shields.io/badge/updated-2026--12--14-0097A7?style=for-the-badge&logo=calendar&logoColor=white" alt="Last Updated"></a>
 </div>
 
 <br>
@@ -189,10 +189,10 @@ async for msg in client:
 ### 低延迟开播与已确认下播监控
 
 若业务需要通知而不是原始协议流，优先使用 `LiveStatusMonitor`。明确的
-开播 `rss` 会立即触发回调；HTTP 快照会在后台追认，尚未更新时继续短期
-复查；明确的视频轮播状态会在短窗口内阻止冲突的 HTTP 快照误报开播；下播
-须按配置保持稳定后才输出。这样兼顾开播时效、轮播识别和下播抗抖动，并由
-连接对账或 HTTP 轮询补偿漏掉的状态事件：
+开播 `rss` 会立即触发回调，HTTP 快照在后台确认。通过 HTTP 发现开播时，
+若场次开始不足 5 秒，监控器会等到满 5 秒再查询一次，给轮播标记留出更新时间。
+已确认轮播的同一场次不会因后续 HTTP 快照而触发开播。下播按配置复查，
+连接对账或定时轮询会补偿漏掉的状态事件。
 
 ```python
 from aiodouyu import LiveStatusMonitor
@@ -356,7 +356,7 @@ DanmakuHub(types={"rss"}, transport="auto")
   版本后才移除
 
 > 下游示例：[astrbot_plugin_douyu_live](https://github.com/GEMILUXVII/astrbot_plugin_douyu_live)
-> 以 `aiodouyu>=0.4.11,<0.5` 依赖本库。
+> 以 `aiodouyu>=0.4.12,<0.5` 依赖本库。
 
 ## English
 
@@ -371,6 +371,11 @@ stream identical in shape to the live client — ideal for tests and issue
 reproduction. Patch releases never break the API (see 版本与稳定性). The
 barrage protocol is an unofficial Douyu interface and may change without
 notice.
+
+`LiveStatusMonitor` delivers live RSS events immediately. When HTTP alone
+reports a stream less than five seconds old, the monitor checks again at the
+five-second mark so a delayed video-loop flag can arrive. A stale snapshot of
+the same loop cannot start a new live session after the guard expires.
 
 ```python
 async with DanmakuClient(room_id=9999) as client:
