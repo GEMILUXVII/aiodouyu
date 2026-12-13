@@ -261,6 +261,105 @@ async def test_reverse_rss_and_cached_http_cannot_undo_realtime_live(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_http_start_before_loop_rss_never_opens_a_session(monkeypatch):
+    """Replay the HTTP snapshot that led the loop RSS by 337 ms."""
+    now = 1072.423
+    monkeypatch.setattr(monitor_module.time, "time", lambda: now)
+
+    async def fake_fetch_room(room_id, *, source, timeout):
+        return SimpleNamespace(is_live=True, is_loop=False, started_at=1071.0)
+
+    monkeypatch.setattr(monitor_module, "fetch_room", fake_fetch_room)
+    events = []
+    monitor = LiveStatusMonitor(
+        6979222,
+        live_callback=lambda room_id, msg: events.append("live"),
+        offline_callback=lambda room_id, duration: events.append("offline"),
+        inherit_state={"last_live_status": False, "last_offline_time": 1000.0},
+    )
+    await monitor._resync()
+    assert monitor.last_live_status is False
+    assert monitor._resync_pending
+    now += 0.337
+    monitor._rss_handler({"type": "rss", "ss": "1", "ivl": "1"})
+    for now in (1075.0, 1103.0, 1140.0, 1170.0):
+        await monitor._resync()
+        monitor._reconcile_pending()
+        assert events == []
+        assert monitor.live_start_time is None
+        assert monitor.last_offline_time == 1000.0
+
+
+@pytest.mark.asyncio
+async def test_delayed_http_loop_flag_cancels_start_without_rss(monkeypatch):
+    now = 1001.0
+    snapshot = SimpleNamespace(is_live=True, is_loop=False, started_at=1000.0)
+    monkeypatch.setattr(monitor_module.time, "time", lambda: now)
+
+    async def fake_fetch_room(room_id, *, source, timeout):
+        return snapshot
+
+    monkeypatch.setattr(monitor_module, "fetch_room", fake_fetch_room)
+    events = []
+    monitor = LiveStatusMonitor(
+        1,
+        live_callback=lambda room_id, msg: events.append("live"),
+        offline_callback=lambda room_id, duration: events.append("offline"),
+        notify_cooldown=0,
+        offline_confirmation=0,
+    )
+    await monitor._resync()
+    assert monitor._resync_pending
+    now = 1000.0 + monitor_module.HTTP_LIVE_SETTLE_TIME
+    snapshot.is_live = False
+    snapshot.is_loop = True
+    await monitor._resync()
+    assert not events
+    assert monitor.last_live_status is False
+    assert monitor.live_start_time is None
+
+
+@pytest.mark.asyncio
+async def test_fresh_http_start_is_rechecked_without_delaying_live_rss(monkeypatch):
+    now = 1000.0
+    snapshot = SimpleNamespace(is_live=True, is_loop=False, started_at=999.0)
+    monkeypatch.setattr(monitor_module.time, "time", lambda: now)
+
+    async def fake_fetch_room(room_id, *, source, timeout):
+        return snapshot
+
+    monkeypatch.setattr(monitor_module, "fetch_room", fake_fetch_room)
+    events = []
+    monitor = LiveStatusMonitor(
+        1,
+        live_callback=lambda room_id, msg: events.append(msg["type"]),
+        inherit_state={"last_live_status": False},
+    )
+    await monitor._resync()
+    assert not events and monitor._resync_pending
+    now += 0.1
+    await monitor._resync()
+    assert not events
+    now += 10
+    snapshot.started_at = now
+    await monitor._resync()
+    assert not events
+    now += 10
+    await monitor._resync()
+    assert events == ["aiodouyu.resync"]
+    assert monitor.live_start_time == snapshot.started_at
+
+    other = LiveStatusMonitor(2, live_callback=monitor.live_callback)
+    snapshot.started_at = now
+    await other._resync()
+    assert other.last_live_status is None
+    other._rss_handler({"type": "rss", "ss": "1", "ivl": "0"})
+    assert events == ["aiodouyu.resync", "rss"]
+    await other._resync()
+    assert len(events) == 2
+
+
+@pytest.mark.asyncio
 async def test_loop_rss_blocks_transient_http_live(monkeypatch):
     now = {"value": 1000.0}
     http_status = {"is_live": True, "is_loop": False}

@@ -26,6 +26,8 @@ RESYNC_RETRY_MAX = 60.0
 RESYNC_ROOM_GONE_INTERVAL = 1800.0
 RSS_CONFIRM_RETRY_INTERVAL = 2.0
 RSS_CONFIRM_WINDOW = 60.0
+# betard may publish the new show_time before the videoLoop flag or loop RSS.
+HTTP_LIVE_SETTLE_TIME = 5.0
 STALE_LIVE_RETRY_INTERVAL = 30.0
 RECONCILE_INTERVAL = 1.0
 STOP_TIMEOUT = 5.0
@@ -550,6 +552,9 @@ class LiveStatusMonitor:
             return
 
         fetched_at = time.time()
+        started_at = self._valid_started_at(
+            getattr(info, "started_at", None), fetched_at
+        )
         if bool(getattr(info, "is_loop", False)):
             self._loop_observed_at = fetched_at
         elif info.is_live and self._loop_observed_at is not None:
@@ -567,17 +572,20 @@ class LiveStatusMonitor:
                     RSS_CONFIRM_WINDOW - loop_age,
                 )
                 return
+            # A delayed snapshot for the same loop is still stale after the
+            # guard expires. A newer show_time can recover a missed live RSS.
+            if self.last_live_status is not True and (
+                started_at is None or started_at <= self._loop_observed_at
+            ):
+                self._schedule_resync(STALE_LIVE_RETRY_INTERVAL)
+                return
             self._loop_observed_at = None
         last_offline = self._valid_started_at(self.last_offline_time, fetched_at)
         if (
             info.is_live
             and self.last_live_status is False
             and last_offline is not None
-            and self._valid_session_started_at(
-                getattr(info, "started_at", None),
-                fetched_at,
-            )
-            is None
+            and (started_at is None or started_at <= last_offline)
         ):
             # betard start timestamps have only second precision. A value in
             # the same second as the previous offline edge is ambiguous; keep
@@ -588,6 +596,17 @@ class LiveStatusMonitor:
                 self.room_id,
             )
             self._schedule_resync(STALE_LIVE_RETRY_INTERVAL)
+            return
+
+        if (
+            info.is_live
+            and self.last_live_status is not True
+            and started_at is not None
+            and fetched_at - started_at < HTTP_LIVE_SETTLE_TIME
+        ):
+            # Poll again before changing session state. Real live RSS can
+            # still start the session immediately while this poll is pending.
+            self._schedule_resync(HTTP_LIVE_SETTLE_TIME - (fetched_at - started_at))
             return
 
         if (
