@@ -43,6 +43,10 @@ path = "src/aiodouyu/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/aiodouyu"]
+core-metadata-version = "2.4"
+
+[tool.hatch.build.targets.sdist]
+core-metadata-version = "2.4"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
